@@ -19,7 +19,10 @@ entity BrickBreaker is
 		
 		HEX0	: out std_logic_vector(7 downto 0);
 		HEX1	: out std_logic_vector(7 downto 0);
-		HEX2	: out std_logic_vector(7 downto 0)
+		HEX2	: out std_logic_vector(7 downto 0);
+		
+		
+		AUDIO_OUT : out std_logic
 
 		
 		
@@ -28,8 +31,6 @@ end entity BrickBreaker;
 
 architecture Blake of BrickBreaker is
 
-
-
 type SEG_LIB is array (0 to 15) of std_logic_vector (7 downto 0);
 constant seg_table : SEG_LIB := (
 		not X"3F", not X"06", not X"5B", not X"4F", 
@@ -37,12 +38,6 @@ constant seg_table : SEG_LIB := (
 		not X"7F", not X"6F", not X"77", not X"7C", 
 		not X"39", not X"5E", not X"79", not X"71"
 	);
-
-
-
-
-
-
 
 	component PLL 
 		PORT(
@@ -104,14 +99,21 @@ constant seg_table : SEG_LIB := (
 	signal response_endofpacket  		: std_logic;
 	
 	type command_type is (IDLE, READING);
-	signal adc_state	: command_type := IDLE;	
+	signal adc_state	: command_type := IDLE;
+
+	type ball_direction is (IDLE, DOWN, UP, UL, UR, DL, DR);
+	signal ball_state : ball_direction := IDLE;
+	
+	type audio_noise is (IDLE, BOUNCE, BREAK, WALL, LOSE);
+	signal audio_sel : audio_noise := IDLE;
+	signal audio_count : integer range 0 to 24999 := 0;
+	signal audio : std_logic := '0';
 
 	signal data			: std_logic_vector(11 downto 0);
 	signal slowerdown : integer := 0;
 	signal paddlePos  : unsigned(11 downto 0);
-
-	
-
+	signal ballX 		: unsigned(11 downto 0) := to_unsigned(320, 12);
+	signal ballY		: unsigned(11 downto 0) := to_unsigned(250, 12);
 
 	signal lines	: unsigned (9 downto 0):= "0000000000";
 	signal pixels	: unsigned (9 downto 0):= "0000000000";
@@ -223,16 +225,25 @@ port map (
 	variable rel_y : natural;
 	variable lx : natural;
 	variable ly : natural;
+	variable bxL: natural;
+	variable bxR: natural;
 	variable pixWrite: std_logic_vector(11 downto 0);
 	variable paddle_x: unsigned(11 downto 0);
+	variable frameCount : natural := 0;
 	begin
 		if rising_edge(c0) then
 			if KEY(0) = '0' then
 				pixels <= (others => '0');
 				lines <= (others => '0');
 				active_bricks <= (others => (others => '1'));
+				ball_state <= IDLE;
+				frameCount := 0;
+				audio_count <= 0;
+				audio_sel <= IDLE;
+				audio <= '0';
 
 			else
+			
 				-- Increment pixels and lines
 				pixels <= pixels + 1;
 				if pixels > MAXPIXELS then
@@ -242,6 +253,187 @@ port map (
 				if lines > MAXLINES then
 					lines <= "0000000000";
 				end if;
+				
+				-- Audio output
+				case audio_sel is
+					when IDLE =>
+						AUDIO_OUT <= '0';
+					when BOUNCE =>
+						if audio_count = 24999 then
+							audio_count <= 0;
+							audio <= not audio;
+						else
+							audio_count <= audio_count + 1;
+						end if;
+					when BREAK =>
+						
+					when WALL =>
+						
+					when LOSE =>
+						
+					when others=>
+						audio_sel <= IDLE;
+				end case;
+				AUDIO_OUT <= audio;
+				
+				-- Ball movement
+					if (lines = V_SYNC and pixels = H_SYNC) then
+						if frameCount = 1 then
+							case ball_state is
+								when IDLE =>
+									ballY <= to_unsigned(250, 12);
+									ballX <= to_unsigned(320, 12);
+									if KEY(1) = '0' then
+										ball_state <= DOWN;
+									end if;
+								-- Downward
+								when DOWN =>
+									ballY <= ballY + 5;
+									-- paddle collision
+									if ((ballY + 5) >= 465) then -- top of paddle 
+										if ballX < (paddlePos - 10) and ballX >= (paddlePos - 24) then
+											ball_state <= UL;
+											audio_sel <= BOUNCE;
+										elsif ballX < (paddlePos + 10) and ballX >= (paddlePos - 10) then
+											ball_state <= UP;
+											audio_sel <= BOUNCE;
+										elsif ballX < (paddlePos + 24) and ballX >= (paddlePos + 10) then
+											ball_state <= UR;
+											audio_sel <= BOUNCE;
+										end if;
+									end if;
+									
+									-- Insert U suck bro logic here
+									if (ballY + V_SYNC - 5) >= MAXLINES then
+										ball_state <= IDLE;
+									end if;
+									
+								when DL =>
+									ballY <= ballY + 5;
+									ballX <= ballX - 5;
+									-- paddle collision
+									if ((ballY + 5) >= 465) then -- top of paddle 
+										if ballX < (paddlePos - 10) and ballX >= (paddlePos - 24) then
+											ball_state <= UL;
+										elsif ballX < (paddlePos + 10) and ballX >= (paddlePos - 10) then
+											ball_state <= UP;
+										elsif ballX < (paddlePos + 24) and ballX >= (paddlePos + 10) then
+											ball_state <= UR;
+										end if;
+									end if;
+									-- left wall collision
+									if ((ballX + H_SYNC - 5) <= H_SYNC) then
+										ball_state <= DR;
+									end if;
+									
+									if (ballY + V_SYNC - 5) >= MAXLINES then
+										ball_state <= IDLE;
+									end if;
+									
+								when DR =>
+									ballY <= ballY + 5;
+									ballX <= ballX + 5;
+									-- paddle collision
+									if ((ballY + 5) >= 465) then -- top of paddle 
+										if ballX < (paddlePos - 10) and ballX >= (paddlePos - 24) then
+											ball_state <= UL;
+										elsif ballX < (paddlePos + 10) and ballX >= (paddlePos - 10) then
+											ball_state <= UP;
+										elsif ballX < (paddlePos + 24) and ballX >= (paddlePos + 10) then
+											ball_state <= UR;
+										end if;
+									end if;
+									-- right wall collision
+									if ((ballX + H_SYNC + 5) >= MAXPIXELS) then
+										ball_state <= DL;
+									end if;
+									
+									if (ballY + V_SYNC - 5) >= MAXLINES then
+										ball_state <= IDLE;
+									end if;
+									
+								-- Upward
+								when UP =>
+									ballY <= ballY - 5;
+									-- top wall collision
+									if ((ballY + V_SYNC - 5) <= V_SYNC) then
+										ball_state <= DOWN;
+									end if;
+									-- brick collision
+									bxR := to_integer(ballX + 5) / 16;
+									bxL := to_integer(ballX - 5) / 16;
+									ly := to_integer(ballY - 5) / 8;
+									if (ly < 30 and (active_bricks(ly, bxR) = '1' or active_bricks(ly, bxL) = '1')) then
+										if (active_bricks(ly, bxR) = '1') then
+											active_bricks(ly, bxR) <= '0';
+										end if;
+										if (active_bricks(ly, bxL) = '1') then
+											active_bricks(ly, bxL) <= '0';
+										end if;
+										ball_state <= DOWN;
+									end if;
+									
+									
+								when UL =>
+									ballY <= ballY - 5;
+									ballX <= ballX - 5;
+									-- left wall collision
+									if ((ballX + H_SYNC - 5) <= H_SYNC) then
+										ball_state <= UR;
+									end if;
+									-- top wall collision
+									if ((ballY + V_SYNC - 5) <= V_SYNC) then
+										ball_state <= DL;
+									end if;
+									-- brick collision
+									bxR := to_integer(ballX + 5) / 16;
+									bxL := to_integer(ballX - 5) / 16;
+									ly := to_integer(ballY - 5) / 8;
+									if (ly < 30 and (active_bricks(ly, bxR) = '1' or active_bricks(ly, bxL) = '1')) then
+										if (active_bricks(ly, bxR) = '1') then
+											active_bricks(ly, bxR) <= '0';
+										end if;
+										if (active_bricks(ly, bxL) = '1') then
+											active_bricks(ly, bxL) <= '0';
+										end if;
+										ball_state <= DL;
+									end if;
+									
+									
+								when UR =>
+									ballY <= ballY - 5;
+									ballX <= ballX + 5;
+									-- right wall collision
+									if ((ballX + H_SYNC + 5) >= MAXPIXELS) then
+										ball_state <= UL;
+									end if;
+									-- top wall collision
+									if ((ballY + V_SYNC - 5) <= V_SYNC) then
+										ball_state <= DR;
+									end if;
+									-- brick collision
+									bxR := to_integer(ballX + 5) / 16;
+									bxL := to_integer(ballX - 5) / 16;
+									ly := to_integer(ballY - 5) / 8;
+									if (ly < 30 and (active_bricks(ly, bxR) = '1' or active_bricks(ly, bxL) = '1')) then
+										if (active_bricks(ly, bxR) = '1') then
+											active_bricks(ly, bxR) <= '0';
+										end if;
+										if (active_bricks(ly, bxL) = '1') then
+											active_bricks(ly, bxL) <= '0';
+										end if;
+										ball_state <= DR;
+									end if;
+									
+									
+								when others =>
+									ball_state <= IDLE;
+							end case;
+							frameCount := 0;
+						else
+							frameCount := frameCount + 1;
+						end if;
+					end if;
 				
 				-- Black Pixels Outside Window
 				VGA_R <= "0000";
@@ -257,18 +449,18 @@ port map (
 						-- Distance from top left corner pixel
 						rel_x := to_integer(pixels - (H_SYNC + 1));
 						rel_y := to_integer(lines - (V_SYNC + 1));
+						-- Apply offset to odd rows
+						if ((rel_y / 8) mod 2) = 1 then
+							rel_x := rel_x + 8;
+						end if;
 						-- Determine which column and row the brick is on
 						lx := rel_x / 16;
 						ly := rel_y / 8;
+						
 						if (active_bricks(ly, lx) = '1') then -- Is brick unbroken?
-							-- Determine how far into sprite pixels is
-							if (ly mod 2) = 0 then
-								lx := rel_x mod 16;
-								ly := rel_y mod 8;
-							else
-								lx := (rel_x mod 16) + 8;
-								ly := rel_y mod 8;
-							end if;
+							-- How far into sprite
+							lx := rel_x mod 16;
+							ly := rel_y mod 8;
 							pixWrite := BRICK(ly, lx);
 							-- Draw brick
 							VGA_R <= pixWrite(11 downto 8);
@@ -302,9 +494,10 @@ port map (
 						VGA_B <= pixWrite(3 downto 0);
 					end if;
 					
-					---------------Ball Logic---------------------
-					if (pixels > H_SYNC + 315) and (pixels <= H_SYNC + 325) and
-					(lines > V_SYNC + 245) and (lines <= V_SYNC + 255) then
+					---------------Ball Drawing---------------------
+					
+					if (pixels > H_SYNC + ballX - 5) and (pixels <= H_SYNC + ballX + 5) and
+					(lines > V_SYNC + ballY - 5) and (lines <= V_SYNC + ballY + 5) then
 						-- Distance from top left corner pixel
 						rel_x := to_integer(pixels - (H_SYNC + 1));
 						rel_y := to_integer(lines - (V_SYNC + 1));
@@ -396,6 +589,7 @@ port map (
 	HEX0 <= seg_table(to_integer(unsigned(data(3 downto 0))));
 	HEX1 <= seg_table(to_integer(unsigned(data(7 downto 4))));
 	HEX2 <= seg_table(to_integer(unsigned(data(11 downto 8))));
+	
 
 	
 end architecture Blake;
